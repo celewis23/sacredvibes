@@ -67,6 +67,7 @@ export const BRAND_CONFIGS: Record<string, BrandContext> = {
     isAdmin: false,
     colorScheme: 'hands',
     navLinks: [
+      { label: 'Sacred Vibes Home', href: '/' },
       { label: 'Home',     href: '/hands' },
       { label: 'About',    href: '/hands/about' },
       { label: 'Services', href: '/hands/services' },
@@ -83,6 +84,7 @@ export const BRAND_CONFIGS: Record<string, BrandContext> = {
     isAdmin: false,
     colorScheme: 'sound',
     navLinks: [
+      { label: 'Sacred Vibes Home', href: '/' },
       { label: 'Home',               href: '/sound' },
       { label: 'About',              href: '/sound/about' },
       { label: 'Events',             href: '/sound/events' },
