@@ -13,6 +13,7 @@ import {
 } from 'lucide-react'
 import { clsx } from 'clsx'
 import Card from '@/components/ui/card'
+import SquareCardInput from '@/components/admin/SquareCardInput'
 import Badge from '@/components/ui/badge'
 import Button from '@/components/ui/button'
 import Input from '@/components/ui/input'
@@ -435,19 +436,29 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
   const [method, setMethod] = useState<PaymentMethod>('TapOnPhone')
   const [otherType, setOtherType] = useState<OtherPaymentType>('Zelle')
   const [cashReceived, setCashReceived] = useState('')
+  const [cardTokenizer, setCardTokenizer] = useState<(() => Promise<{ token?: string; error?: string }>) | null>(null)
   const qc = useQueryClient()
 
   const tipCents = tipPercent ? Math.round(checkout.totalBeforeTipCents * tipPercent / 100) : 0
   const totalDue = checkout.totalBeforeTipCents + tipCents
 
   const pay = useMutation({
-    mutationFn: () => checkInApi.pay(checkout.id, {
-      method, tipPercent,
-      otherType: method === 'Other' ? otherType : undefined,
-      cashReceivedCents: method === 'Cash' && cashReceived ? Math.round(parseFloat(cashReceived) * 100) : undefined,
-    }),
+    mutationFn: async () => {
+      let cardToken: string | undefined
+      if (method === 'TypedCard') {
+        if (!cardTokenizer) throw new Error('Card entry isn\u2019t ready yet')
+        const result = await cardTokenizer()
+        if (!result.token) throw new Error(result.error ?? 'Could not read the card')
+        cardToken = result.token
+      }
+      return checkInApi.pay(checkout.id, {
+        method, tipPercent, cardToken,
+        otherType: method === 'Other' ? otherType : undefined,
+        cashReceivedCents: method === 'Cash' && cashReceived ? Math.round(parseFloat(cashReceived) * 100) : undefined,
+      })
+    },
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['check-in-visit-detail', visit.visitId] }); onChanged() },
-    onError: (e: any) => toast.error(e?.response?.data?.message ?? 'Payment failed'),
+    onError: (e: any) => toast.error(e?.response?.data?.message ?? e?.message ?? 'Payment failed'),
   })
 
   const changeDue = method === 'Cash' && cashReceived
@@ -495,8 +506,8 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
       )}
 
       {method === 'TypedCard' && (
-        <div className="mb-4 rounded-xl bg-sacred-100 p-4 text-sm text-sacred-600">
-          Card entry isn't finished yet — use Cash or Other for now.
+        <div className="mb-4 rounded-xl border border-sacred-200 p-4">
+          <SquareCardInput onReady={(fn) => setCardTokenizer(() => fn)} />
         </div>
       )}
 
@@ -537,14 +548,9 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
 
       <div className="flex gap-2">
         <Button
-          disabled={pay.isPending || method === 'TapOnPhone' || method === 'TypedCard' || !!cashTooLow}
-          onClick={() => {
-            if (method === 'Cash') {
-              pay.mutate()
-            } else {
-              pay.mutate()
-            }
-          }}
+          disabled={pay.isPending || method === 'TapOnPhone' || (method === 'TypedCard' && !cardTokenizer) || !!cashTooLow}
+          onClick={() => pay.mutate()}
+          isLoading={pay.isPending}
         >
           {method === 'Cash' ? `Mark ${money(totalDue)} paid in cash` : 'Pay'}
         </Button>
