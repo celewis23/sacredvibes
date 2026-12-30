@@ -120,6 +120,7 @@ public static class DependencyInjection
         }
         services.AddScoped<IImageProcessingService, ImageProcessingService>();
         services.AddScoped<ISquareService, SquareService>();
+        services.AddScoped<ISquareCheckInPaymentService, SquareCheckInPaymentService>();
         services.AddScoped<IEventbriteService, EventbriteService>();
         services.AddScoped<IStripeImportService, StripeImportService>();
         services.AddScoped<ICsvImportService, CsvImportService>();

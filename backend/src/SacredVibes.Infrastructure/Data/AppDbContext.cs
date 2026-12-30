@@ -51,6 +51,14 @@ public class AppDbContext : IdentityDbContext<ApplicationUser>
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<PaymentRecord> PaymentRecords => Set<PaymentRecord>();
 
+    // Check In / Out
+    public DbSet<Visit> Visits => Set<Visit>();
+    public DbSet<Checkout> Checkouts => Set<Checkout>();
+    public DbSet<CheckoutLine> CheckoutLines => Set<CheckoutLine>();
+    public DbSet<PaymentAttempt> PaymentAttempts => Set<PaymentAttempt>();
+    public DbSet<Refund> Refunds => Set<Refund>();
+    public DbSet<SquareCheckInSettings> SquareCheckInSettings => Set<SquareCheckInSettings>();
+
     // Digital Studio
     public DbSet<StudioContent> StudioContent => Set<StudioContent>();
     public DbSet<MemberSubscription> MemberSubscriptions => Set<MemberSubscription>();

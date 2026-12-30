@@ -8,6 +8,7 @@ public class DashboardStatsDto
     public int NewLeadsThisWeek { get; set; }
     public int TotalBookings { get; set; }
     public int PendingBookings { get; set; }
+    public int SessionsLeftToday { get; set; }
     public int TotalAssets { get; set; }
     public long TotalStorageBytes { get; set; }
     public int TotalBlogPosts { get; set; }

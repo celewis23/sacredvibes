@@ -24,6 +24,19 @@ public class DashboardController : ControllerBase
         var thisMonthStart = new DateTime(now.Year, now.Month, 1, 0, 0, 0, DateTimeKind.Utc);
         var thisWeekStart = now.AddDays(-(int)now.DayOfWeek);
 
+        var eastern = TimeZoneInfo.FindSystemTimeZoneById("America/New_York");
+        var todayLocal = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(now, eastern)).ToDateTime(TimeOnly.MinValue);
+        var todayStartUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(todayLocal, DateTimeKind.Unspecified), eastern);
+        var todayEndUtc = TimeZoneInfo.ConvertTimeToUtc(DateTime.SpecifyKind(todayLocal.AddDays(1), DateTimeKind.Unspecified), eastern);
+
+        var sessionsLeftToday = await _db.Bookings
+            .Where(b => b.ServiceOffering != null && b.ServiceOffering.ExperienceType == ExperienceType.Private
+                && b.RequestedStartAt != null && b.RequestedStartAt >= todayStartUtc && b.RequestedStartAt < todayEndUtc
+                && b.Status != BookingStatus.Cancelled && b.Status != BookingStatus.Denied
+                && b.Status != BookingStatus.Completed && b.Status != BookingStatus.NoShow
+                && b.Status != BookingStatus.Refunded)
+            .CountAsync(ct);
+
         var stats = new DashboardStatsDto
         {
             TotalSubscribers = await _db.Subscribers.CountAsync(s => s.IsSubscribed, ct),
@@ -34,6 +47,7 @@ public class DashboardController : ControllerBase
 
             TotalBookings = await _db.Bookings.CountAsync(ct),
             PendingBookings = await _db.Bookings.CountAsync(b => b.Status == BookingStatus.Pending, ct),
+            SessionsLeftToday = sessionsLeftToday,
 
             TotalAssets = await _db.Assets.CountAsync(ct),
             TotalStorageBytes = await _db.Assets.SumAsync(a => (long?)a.FileSize, ct) ?? 0,
