@@ -520,17 +520,32 @@ public class SquareService : ISquareService
                     // it should disappear from the site too, not just stop syncing updates.
                     var itemArchived = GetBool(itemData, "is_archived", false);
 
+                    // "Deleting" a service in Square's Appointments UI doesn't delete the
+                    // catalog item — it just removes it from her real location's presence
+                    // list. Treat that the same as turned off, since it's what she actually did.
+                    var presentAtAllLocations = GetBool(obj, "present_at_all_locations", true);
+                    var absentLocationIds = obj.TryGetProperty("absent_at_location_ids", out var absentEl) && absentEl.ValueKind == JsonValueKind.Array
+                        ? absentEl.EnumerateArray().Select(e => e.GetString()).ToHashSet()
+                        : new HashSet<string?>();
+                    var presentLocationIds = obj.TryGetProperty("present_at_location_ids", out var presentEl) && presentEl.ValueKind == JsonValueKind.Array
+                        ? presentEl.EnumerateArray().Select(e => e.GetString()).ToHashSet()
+                        : new HashSet<string?>();
+                    var atRealLocation = presentAtAllLocations
+                        ? !absentLocationIds.Contains(LocationId)
+                        : presentLocationIds.Contains(LocationId);
+                    var itemUnavailable = itemArchived || !atRealLocation;
+
                     if (!itemData.TryGetProperty("variations", out var variations) || variations.GetArrayLength() == 0)
                     {
                         await UpsertServiceFromSquareVariationAsync(
-                            brandId, itemId, null, itemName, itemDescription, category, null, itemArchived, result, ct);
+                            brandId, itemId, null, itemName, itemDescription, category, null, itemUnavailable, result, ct);
                         continue;
                     }
 
                     foreach (var variation in variations.EnumerateArray())
                     {
                         await UpsertServiceFromSquareVariationAsync(
-                            brandId, itemId, variation, itemName, itemDescription, category, variations.GetArrayLength() > 1 ? itemName : null, itemArchived, result, ct);
+                            brandId, itemId, variation, itemName, itemDescription, category, variations.GetArrayLength() > 1 ? itemName : null, itemUnavailable, result, ct);
                     }
                 }
                 catch (Exception ex)
@@ -940,7 +955,7 @@ public class SquareService : ISquareService
         string? itemDescription,
         string? category,
         string? multiVariationItemName,
-        bool itemArchived,
+        bool itemUnavailable,
         SquareServiceCatalogSyncResult result,
         CancellationToken ct)
     {
@@ -1014,8 +1029,8 @@ public class SquareService : ISquareService
         service.Price = price;
         service.Currency = currency;
         service.DurationMinutes = durationMinutes;
-        service.IsActive = !itemArchived && availableForBooking;
-        service.IsBookable = !itemArchived && availableForBooking;
+        service.IsActive = !itemUnavailable && availableForBooking;
+        service.IsBookable = !itemUnavailable && availableForBooking;
         service.ExternalSquareItemId = itemId;
         service.ExternalSquareVariationId = variationId;
     }
