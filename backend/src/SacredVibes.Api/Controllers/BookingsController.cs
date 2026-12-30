@@ -143,10 +143,12 @@ public class BookingsController : ControllerBase
         try
         {
             await _push.SendToAdminsAsync(
-                isAutoBook ? "New signup" : "New booking request",
+                isAutoBook ? "New signup" : isInstantPrivate ? "New booking" : "New booking request",
                 isAutoBook
                     ? $"{booking.CustomerName} signed up for {notifData.ServiceName}"
-                    : $"{booking.CustomerName} requested {notifData.ServiceName}",
+                    : isInstantPrivate
+                        ? $"{booking.CustomerName} booked {notifData.ServiceName}"
+                        : $"{booking.CustomerName} requested {notifData.ServiceName}",
                 "/admin/bookings",
                 ct);
         }
