@@ -65,8 +65,19 @@ public class CreateBookingRequest
     public DateTime? RequestedStartAt { get; set; }
     public DateTime? RequestedEndAt { get; set; }
     public string? RequestedTimeZone { get; set; }
+    // Set only for a Private service booked from a real Square availability slot — the
+    // Square team member that slot came from, passed back so we can create the matching
+    // Square Bookings-API appointment against the same slot.
+    public string? RequestedSquareTeamMemberId { get; set; }
     // Honeypot — must be empty; bots fill this field
     public string? Website { get; set; }
+}
+
+public class AvailabilitySlotDto
+{
+    public DateTime StartAt { get; set; }
+    public int DurationMinutes { get; set; }
+    public string TeamMemberId { get; set; } = string.Empty;
 }
 
 public record ApproveBookingRequest
@@ -129,6 +140,7 @@ public class ServiceOfferingDto
     public bool IsBookable { get; set; }
     public bool IsActive { get; set; }
     public bool IsAutoBook { get; set; }
+    public ExperienceType ExperienceType { get; set; }
     public Guid? FeaturedImageAssetId { get; set; }
     public string? FeaturedImageUrl { get; set; }
     public int SortOrder { get; set; }

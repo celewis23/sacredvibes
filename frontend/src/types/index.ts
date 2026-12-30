@@ -159,11 +159,18 @@ export interface ServiceOffering {
   isBookable: boolean
   isActive: boolean
   isAutoBook: boolean
+  experienceType: 'Group' | 'Private'
   featuredImageAssetId?: string
   featuredImageUrl?: string
   sortOrder: number
   externalSquareItemId?: string
   externalSquareVariationId?: string
+}
+
+export interface AvailabilitySlot {
+  startAt: string
+  durationMinutes: number
+  teamMemberId: string
 }
 
 export interface SquareServiceCatalogSyncResult {
@@ -283,6 +290,7 @@ export interface BookingRequest {
   requestedStartAt?: string
   requestedEndAt?: string
   requestedTimeZone?: string
+  requestedSquareTeamMemberId?: string
   website?: string
 }
 

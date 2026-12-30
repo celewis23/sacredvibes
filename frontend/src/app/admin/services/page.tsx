@@ -51,6 +51,7 @@ const emptyForm = {
   isBookable: true,
   isActive: true,
   isAutoBook: false,
+  experienceType: 'Group' as 'Group' | 'Private',
   featuredImageAssetId: '',
   sortOrder: '0',
   seoTitle: '',
@@ -203,6 +204,7 @@ export default function AdminServicesPage() {
       isBookable: s.isBookable,
       isActive: s.isActive,
       isAutoBook: s.isAutoBook,
+      experienceType: s.experienceType,
       featuredImageAssetId: s.featuredImageAssetId ?? '',
       sortOrder: s.sortOrder.toString(),
       seoTitle: '',
@@ -242,6 +244,7 @@ export default function AdminServicesPage() {
       isBookable: form.isBookable,
       isActive: form.isActive,
       isAutoBook: form.isAutoBook,
+      experienceType: form.experienceType,
       featuredImageAssetId: form.featuredImageAssetId || undefined,
       sortOrder: parseInt(form.sortOrder) || 0,
       seoTitle: form.seoTitle || undefined,
@@ -371,6 +374,9 @@ export default function AdminServicesPage() {
                     <div className="flex flex-col gap-1">
                       <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium w-fit ${s.isActive ? 'bg-green-100 text-green-700' : 'bg-gray-100 text-gray-500'}`}>
                         {s.isActive ? 'Active' : 'Inactive'}
+                      </span>
+                      <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium w-fit ${s.experienceType === 'Private' ? 'bg-purple-50 text-purple-700' : 'bg-indigo-50 text-indigo-600'}`}>
+                        {s.experienceType === 'Private' ? 'Private' : 'Group'}
                       </span>
                       {s.externalSquareItemId && (
                         <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs bg-amber-50 text-amber-700 w-fit">Square synced</span>
@@ -607,6 +613,18 @@ export default function AdminServicesPage() {
                 </label>
                 <p className="text-xs text-gray-400 mt-1 ml-6">
                   Defaults on for Free/Donation pricing. When enabled, requests skip the approve/deny step and go straight onto the calendar — good for free or donation-based signups where you just want the list of who&apos;s coming.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-gray-700 mb-1">Experience Type *</label>
+                <select value={form.experienceType} onChange={e => set('experienceType', e.target.value as 'Group' | 'Private')}
+                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-yoga-500">
+                  <option value="Group">Group — recurring class, requires approval</option>
+                  <option value="Private">Private — one-on-one, books instantly from Square</option>
+                </select>
+                <p className="text-xs text-gray-400 mt-1">
+                  Private only works correctly when this service is linked to a Square catalog item (via Import/Sync from Square) with real availability set up there.
                 </p>
               </div>
 

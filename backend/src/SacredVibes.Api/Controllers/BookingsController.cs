@@ -80,6 +80,22 @@ public class BookingsController : ControllerBase
         // the booking lands straight on the calendar as confirmed, no payment step involved.
         var isAutoBook = requestedService?.IsAutoBook == true || requestedEvent?.IsAutoBook == true;
 
+        // Private, Square-linked services (one-on-one sessions booked against the
+        // practitioner's real Square availability) skip the request/approve step entirely:
+        // the slot is booked and charged instantly, the way Square's own booking works.
+        var isInstantPrivate = !isAutoBook
+            && requestedService?.ExperienceType == ExperienceType.Private
+            && !string.IsNullOrWhiteSpace(requestedService.ExternalSquareVariationId);
+
+        if (isInstantPrivate && string.IsNullOrWhiteSpace(request.RequestedSquareTeamMemberId))
+            return BadRequest(ApiResponse<BookingDto>.Fail("Please choose an available time for this session"));
+
+        // Trust the service's own price for instant, unattended private bookings rather than
+        // whatever the client sent — there's no human reviewing this before it's charged.
+        var amount = isInstantPrivate && requestedService!.PriceType == PriceType.Fixed && requestedService.Price.HasValue
+            ? requestedService.Price.Value
+            : request.Amount;
+
         var booking = new Domain.Entities.Booking
         {
             BrandId = request.BrandId,
@@ -90,7 +106,7 @@ public class BookingsController : ControllerBase
             BookingType = request.BookingType,
             ServiceOfferingId = request.ServiceOfferingId,
             EventOfferingId = request.EventOfferingId,
-            Amount = request.Amount,
+            Amount = amount,
             Currency = request.Currency,
             Notes = request.Notes,
             Status = isAutoBook ? BookingStatus.Paid : BookingStatus.Pending,
@@ -109,10 +125,19 @@ public class BookingsController : ControllerBase
 
         await _db.SaveChangesAsync(ct);
 
+        if (isInstantPrivate)
+        {
+            var instantResult = await TryBookInstantPrivateAsync(booking, requestedService!, request.RequestedSquareTeamMemberId!, ct);
+            if (instantResult is not null)
+                return instantResult; // booking failed or payment link couldn't be created — error already returned
+        }
+
         var dto = await GetBookingDtoAsync(booking.Id, ct) ?? MapToDto(booking);
         var notifData = ToNotificationData(booking, dto);
         if (isAutoBook)
             await _notifications.SendBookingConfirmedAsync(notifData, ct);
+        else if (isInstantPrivate)
+            await _notifications.SendBookingApprovedPendingPaymentAsync(notifData, booking.ExternalCheckoutUrl!, ct);
         else
             await _notifications.SendBookingReceivedAsync(notifData, ct);
         await _notifications.SendAdminNewBookingAsync(notifData, ct);
@@ -134,6 +159,89 @@ public class BookingsController : ControllerBase
 
         return CreatedAtAction(nameof(GetBooking), new { id = booking.Id },
             ApiResponse<BookingDto>.Ok(dto!));
+    }
+
+    // Books the real Square appointment against the slot the customer picked, then creates
+    // the Square payment-link checkout for it. Returns null on success (caller continues);
+    // returns an error ActionResult if either step failed, in which case any Square
+    // appointment created is rolled back so nothing is left half-done.
+    private async Task<ActionResult<ApiResponse<BookingDto>>?> TryBookInstantPrivateAsync(
+        Domain.Entities.Booking booking, Domain.Entities.ServiceOffering service, string teamMemberId, CancellationToken ct)
+    {
+        var squareBooking = await _square.CreateInstantBookingAsync(new SquareBookingRequest
+        {
+            ServiceVariationId = service.ExternalSquareVariationId!,
+            TeamMemberId = teamMemberId,
+            StartAtUtc = booking.RequestedStartAt!.Value,
+            DurationMinutes = service.DurationMinutes ?? 60,
+            CustomerEmail = booking.CustomerEmail,
+            CustomerName = booking.CustomerName,
+            CustomerPhone = booking.CustomerPhone,
+            CustomerNotes = booking.CustomerNotes
+        }, ct);
+
+        if (!squareBooking.Success)
+        {
+            booking.Status = BookingStatus.Denied;
+            booking.CancellationReason = "That time was just booked by someone else.";
+            await _db.SaveChangesAsync(ct);
+            return Conflict(ApiResponse<BookingDto>.Fail("That time was just booked by someone else. Please choose another available time."));
+        }
+
+        booking.ExternalSquareAppointmentId = squareBooking.SquareBookingId;
+        booking.ExternalSquareCustomerId = squareBooking.SquareCustomerId;
+
+        var returnUrl = _config["Booking:CheckoutReturnUrl"] ?? "https://sacredvibesyoga.com/booking/confirmation";
+        var cancelUrl = _config["Booking:CheckoutCancelUrl"] ?? "https://sacredvibesyoga.com/booking/cancelled";
+        var bookingDto = MapToDto(booking);
+
+        try
+        {
+            var checkout = await _square.CreateCheckoutAsync(
+                new CreateCheckoutRequest { BookingId = booking.Id, ReturnUrl = returnUrl, CancelUrl = cancelUrl },
+                bookingDto, ct);
+
+            booking.ExternalPaymentProvider = "Square";
+            booking.ExternalBookingId = checkout.ExternalCheckoutId;
+            booking.ExternalCheckoutUrl = checkout.CheckoutUrl;
+            booking.Status = BookingStatus.Confirmed;
+            booking.ConfirmedAt = DateTime.UtcNow;
+            await _db.SaveChangesAsync(ct);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Checkout creation failed after Square appointment was booked for booking {BookingId}; rolling back the appointment", booking.Id);
+            await _square.CancelSquareBookingAsync(squareBooking.SquareBookingId!, ct);
+            booking.Status = BookingStatus.Denied;
+            booking.CancellationReason = "Payment setup failed.";
+            await _db.SaveChangesAsync(ct);
+            return StatusCode(502, ApiResponse<BookingDto>.Fail("Could not set up payment for this booking. Please try again."));
+        }
+    }
+
+    [AllowAnonymous]
+    [HttpGet("services/{id:guid}/availability")]
+    public async Task<ActionResult<ApiResponse<List<AvailabilitySlotDto>>>> GetServiceAvailability(
+        Guid id, [FromQuery] int days = 14, CancellationToken ct = default)
+    {
+        var service = await _db.ServiceOfferings.FindAsync([id], ct);
+        if (service is null || !service.IsActive || !service.IsBookable)
+            return NotFound();
+
+        if (string.IsNullOrWhiteSpace(service.ExternalSquareVariationId))
+            return Ok(ApiResponse<List<AvailabilitySlotDto>>.Ok(new List<AvailabilitySlotDto>()));
+
+        var from = DateTime.UtcNow;
+        var to = from.AddDays(Math.Clamp(days, 1, 30));
+
+        var slots = await _square.SearchAvailabilityAsync(service.ExternalSquareVariationId, from, to, ct);
+        return Ok(ApiResponse<List<AvailabilitySlotDto>>.Ok(slots.Select(s => new AvailabilitySlotDto
+        {
+            StartAt = s.StartAt,
+            DurationMinutes = s.DurationMinutes,
+            TeamMemberId = s.TeamMemberId
+        }).ToList()));
     }
 
     [HttpPost("{id:guid}/checkout")]
@@ -625,6 +733,7 @@ public class BookingsController : ControllerBase
         PriceType = s.PriceType, Price = s.Price, PriceMin = s.PriceMin, PriceMax = s.PriceMax,
         Currency = s.Currency, DurationMinutes = s.DurationMinutes, Location = s.Location,
         IsVirtual = s.IsVirtual, IsBookable = s.IsBookable, IsActive = s.IsActive, SortOrder = s.SortOrder,
+        ExperienceType = s.ExperienceType,
         FeaturedImageAssetId = s.FeaturedImageAssetId,
         FeaturedImageUrl = s.FeaturedImageAssetId.HasValue && imageUrls?.TryGetValue(s.FeaturedImageAssetId.Value, out var url) == true ? url : null
     };

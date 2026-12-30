@@ -41,6 +41,13 @@ public class Booking : BaseEntity
     public string? ExternalBookingId { get; set; }
     public string? ExternalCheckoutUrl { get; set; }
 
+    // The real Square Bookings-API appointment id, created for instant-book Private
+    // sessions so the session appears on the practitioner's own Square calendar and
+    // the slot is locked against double-booking. Distinct from ExternalBookingId,
+    // which holds the Square Payment Link id for the checkout/payment side.
+    public string? ExternalSquareAppointmentId { get; set; }
+    public string? ExternalSquareCustomerId { get; set; }
+
     public DateTime? ConfirmedAt { get; set; }
     public DateTime? CancelledAt { get; set; }
     public string? CancellationReason { get; set; }

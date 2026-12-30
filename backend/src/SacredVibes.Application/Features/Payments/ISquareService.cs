@@ -14,6 +14,43 @@ public interface ISquareService
     Task<SquareServiceCatalogSyncResult> PushServiceCatalogAsync(Guid? brandId = null, CancellationToken ct = default);
     Task<SquareServiceDeleteResult> DeleteServiceFromSquareAsync(ServiceOffering service, CancellationToken ct = default);
     Task<bool> ValidateWebhookSignatureAsync(string rawPayload, string squareSignature, CancellationToken ct = default);
+
+    Task<List<SquareAvailabilitySlot>> SearchAvailabilityAsync(string serviceVariationId, DateTime fromUtc, DateTime toUtc, CancellationToken ct = default);
+    Task<SquareBookingResult> CreateInstantBookingAsync(SquareBookingRequest request, CancellationToken ct = default);
+    Task<SquareBookingCancelResult> CancelSquareBookingAsync(string squareBookingId, CancellationToken ct = default);
+}
+
+public class SquareAvailabilitySlot
+{
+    public DateTime StartAt { get; set; }
+    public int DurationMinutes { get; set; }
+    public string TeamMemberId { get; set; } = string.Empty;
+}
+
+public class SquareBookingRequest
+{
+    public string ServiceVariationId { get; set; } = string.Empty;
+    public string TeamMemberId { get; set; } = string.Empty;
+    public DateTime StartAtUtc { get; set; }
+    public int DurationMinutes { get; set; }
+    public string CustomerEmail { get; set; } = string.Empty;
+    public string CustomerName { get; set; } = string.Empty;
+    public string? CustomerPhone { get; set; }
+    public string? CustomerNotes { get; set; }
+}
+
+public class SquareBookingResult
+{
+    public bool Success { get; set; }
+    public string? SquareBookingId { get; set; }
+    public string? SquareCustomerId { get; set; }
+    public string? Error { get; set; }
+}
+
+public class SquareBookingCancelResult
+{
+    public bool Success { get; set; }
+    public string? Error { get; set; }
 }
 
 public class SquarePaymentStatusResult

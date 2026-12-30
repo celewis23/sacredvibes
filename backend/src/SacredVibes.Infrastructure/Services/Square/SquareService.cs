@@ -684,6 +684,237 @@ public class SquareService : ISquareService
         }
     }
 
+    public async Task<List<SquareAvailabilitySlot>> SearchAvailabilityAsync(string serviceVariationId, DateTime fromUtc, DateTime toUtc, CancellationToken ct = default)
+    {
+        ConfigureSquareHeaders();
+
+        var body = new JsonObject
+        {
+            ["query"] = new JsonObject
+            {
+                ["filter"] = new JsonObject
+                {
+                    ["start_at_range"] = new JsonObject
+                    {
+                        ["start_at"] = FormatSquareTimestamp(fromUtc),
+                        ["end_at"] = FormatSquareTimestamp(toUtc)
+                    },
+                    ["location_id"] = LocationId,
+                    ["segment_filters"] = new JsonArray(new JsonObject
+                    {
+                        ["service_variation_id"] = serviceVariationId
+                    })
+                }
+            }
+        };
+
+        var response = await _http.PostAsync(
+            $"{BaseUrl}/v2/bookings/availability/search",
+            new StringContent(body.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        var responseBody = await response.Content.ReadAsStringAsync(ct);
+
+        if (!response.IsSuccessStatusCode)
+        {
+            _logger.LogWarning("Square availability search failed for variation {VariationId}: {Status} {Body}", serviceVariationId, response.StatusCode, responseBody);
+            return new List<SquareAvailabilitySlot>();
+        }
+
+        using var doc = JsonDocument.Parse(responseBody);
+        var slots = new List<SquareAvailabilitySlot>();
+        if (!doc.RootElement.TryGetProperty("availabilities", out var availabilities))
+            return slots;
+
+        foreach (var availability in availabilities.EnumerateArray())
+        {
+            if (!availability.TryGetProperty("start_at", out var startAtEl)) continue;
+            if (!DateTime.TryParse(startAtEl.GetString(), null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var startAt))
+                continue;
+
+            if (!availability.TryGetProperty("appointment_segments", out var segments) || segments.GetArrayLength() == 0)
+                continue;
+
+            var segment = segments[0];
+            slots.Add(new SquareAvailabilitySlot
+            {
+                StartAt = startAt,
+                DurationMinutes = segment.TryGetProperty("duration_minutes", out var dur) ? dur.GetInt32() : 60,
+                TeamMemberId = segment.TryGetProperty("team_member_id", out var tm) ? tm.GetString() ?? string.Empty : string.Empty
+            });
+        }
+
+        return slots.OrderBy(s => s.StartAt).ToList();
+    }
+
+    public async Task<SquareBookingResult> CreateInstantBookingAsync(SquareBookingRequest request, CancellationToken ct = default)
+    {
+        ConfigureSquareHeaders();
+
+        try
+        {
+            var customerId = await FindOrCreateSquareCustomerAsync(request.CustomerEmail, request.CustomerName, request.CustomerPhone, ct);
+            if (customerId is null)
+                return new SquareBookingResult { Success = false, Error = "Could not find or create a Square customer record" };
+
+            var variationVersion = await GetCatalogObjectVersionAsync(request.ServiceVariationId, ct);
+
+            var bookingBody = new JsonObject
+            {
+                ["idempotency_key"] = Guid.NewGuid().ToString(),
+                ["booking"] = new JsonObject
+                {
+                    ["location_id"] = LocationId,
+                    ["start_at"] = FormatSquareTimestamp(request.StartAtUtc),
+                    ["customer_id"] = customerId,
+                    ["customer_note"] = request.CustomerNotes,
+                    ["appointment_segments"] = new JsonArray(new JsonObject
+                    {
+                        ["team_member_id"] = request.TeamMemberId,
+                        ["service_variation_id"] = request.ServiceVariationId,
+                        ["service_variation_version"] = variationVersion,
+                        ["duration_minutes"] = request.DurationMinutes
+                    })
+                }
+            };
+
+            var response = await _http.PostAsync(
+                $"{BaseUrl}/v2/bookings",
+                new StringContent(bookingBody.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+            var responseBody = await response.Content.ReadAsStringAsync(ct);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError("Square booking creation failed: {Status} {Body}", response.StatusCode, responseBody);
+                return new SquareBookingResult { Success = false, SquareCustomerId = customerId, Error = responseBody };
+            }
+
+            using var doc = JsonDocument.Parse(responseBody);
+            var bookingId = doc.RootElement.GetProperty("booking").GetProperty("id").GetString();
+
+            return new SquareBookingResult { Success = true, SquareBookingId = bookingId, SquareCustomerId = customerId };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception creating Square booking appointment");
+            return new SquareBookingResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    public async Task<SquareBookingCancelResult> CancelSquareBookingAsync(string squareBookingId, CancellationToken ct = default)
+    {
+        ConfigureSquareHeaders();
+
+        try
+        {
+            var getResponse = await _http.GetAsync($"{BaseUrl}/v2/bookings/{squareBookingId}", ct);
+            var getBody = await getResponse.Content.ReadAsStringAsync(ct);
+            if (!getResponse.IsSuccessStatusCode)
+                return new SquareBookingCancelResult { Success = false, Error = getBody };
+
+            using var getDoc = JsonDocument.Parse(getBody);
+            var version = getDoc.RootElement.GetProperty("booking").GetProperty("version").GetInt32();
+
+            var cancelBody = new JsonObject
+            {
+                ["idempotency_key"] = Guid.NewGuid().ToString(),
+                ["booking_version"] = version
+            };
+
+            var response = await _http.PostAsync(
+                $"{BaseUrl}/v2/bookings/{squareBookingId}/cancel",
+                new StringContent(cancelBody.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+            var responseBody = await response.Content.ReadAsStringAsync(ct);
+
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError("Square booking cancellation failed: {Status} {Body}", response.StatusCode, responseBody);
+                return new SquareBookingCancelResult { Success = false, Error = responseBody };
+            }
+
+            return new SquareBookingCancelResult { Success = true };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception cancelling Square booking {BookingId}", squareBookingId);
+            return new SquareBookingCancelResult { Success = false, Error = ex.Message };
+        }
+    }
+
+    private async Task<string?> FindOrCreateSquareCustomerAsync(string email, string fullName, string? phone, CancellationToken ct)
+    {
+        var searchBody = new JsonObject
+        {
+            ["query"] = new JsonObject
+            {
+                ["filter"] = new JsonObject
+                {
+                    ["email_address"] = new JsonObject { ["exact"] = email }
+                }
+            }
+        };
+
+        var searchResponse = await _http.PostAsync(
+            $"{BaseUrl}/v2/customers/search",
+            new StringContent(searchBody.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        var searchResponseBody = await searchResponse.Content.ReadAsStringAsync(ct);
+
+        if (searchResponse.IsSuccessStatusCode)
+        {
+            using var doc = JsonDocument.Parse(searchResponseBody);
+            if (doc.RootElement.TryGetProperty("customers", out var customers) && customers.GetArrayLength() > 0)
+                return customers[0].GetProperty("id").GetString();
+        }
+
+        var (givenName, familyName) = SplitName(fullName);
+        var createBody = new JsonObject
+        {
+            ["idempotency_key"] = Guid.NewGuid().ToString(),
+            ["given_name"] = givenName,
+            ["family_name"] = familyName,
+            ["email_address"] = email,
+            ["phone_number"] = phone
+        };
+
+        var createResponse = await _http.PostAsync(
+            $"{BaseUrl}/v2/customers",
+            new StringContent(createBody.ToJsonString(), Encoding.UTF8, "application/json"), ct);
+        var createResponseBody = await createResponse.Content.ReadAsStringAsync(ct);
+
+        if (!createResponse.IsSuccessStatusCode)
+        {
+            _logger.LogError("Square customer creation failed: {Status} {Body}", createResponse.StatusCode, createResponseBody);
+            return null;
+        }
+
+        using var createDoc = JsonDocument.Parse(createResponseBody);
+        return createDoc.RootElement.GetProperty("customer").GetProperty("id").GetString();
+    }
+
+    private async Task<long> GetCatalogObjectVersionAsync(string objectId, CancellationToken ct)
+    {
+        var response = await _http.GetAsync($"{BaseUrl}/v2/catalog/object/{objectId}", ct);
+        var body = await response.Content.ReadAsStringAsync(ct);
+        if (!response.IsSuccessStatusCode)
+            return 0;
+
+        using var doc = JsonDocument.Parse(body);
+        return doc.RootElement.GetProperty("object").GetProperty("version").GetInt64();
+    }
+
+    private static (string givenName, string familyName) SplitName(string fullName)
+    {
+        fullName = fullName.Trim();
+        var parts = fullName.Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length switch
+        {
+            0 => ("Guest", ""),
+            1 => (parts[0], ""),
+            _ => (parts[0], parts[1])
+        };
+    }
+
+    private static string FormatSquareTimestamp(DateTime dt) =>
+        DateTime.SpecifyKind(dt, DateTimeKind.Utc).ToString("yyyy-MM-ddTHH:mm:ssZ");
+
     private void ConfigureSquareHeaders()
     {
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", AccessToken);
@@ -752,7 +983,10 @@ public class SquareService : ISquareService
                 BrandId = brandId,
                 Name = serviceName,
                 Slug = await UniqueServiceSlugAsync(brandId, GenerateSlug(serviceName), ct),
-                SortOrder = await _db.ServiceOfferings.Where(s => s.BrandId == brandId).CountAsync(ct)
+                SortOrder = await _db.ServiceOfferings.Where(s => s.BrandId == brandId).CountAsync(ct),
+                // Everything imported from Square is a one-on-one appointment, scheduled
+                // against the practitioner's Square availability — never a recurring group class.
+                ExperienceType = ExperienceType.Private
             };
             await _db.ServiceOfferings.AddAsync(service, ct);
             result.Inserted++;

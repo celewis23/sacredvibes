@@ -77,6 +77,7 @@ public class OfferingsController : ControllerBase
             Currency = req.Currency ?? "USD", DurationMinutes = req.DurationMinutes,
             Location = req.Location, IsVirtual = req.IsVirtual,
             IsBookable = req.IsBookable, IsActive = req.IsActive, IsAutoBook = req.IsAutoBook,
+            ExperienceType = req.ExperienceType,
             FeaturedImageAssetId = req.FeaturedImageAssetId,
             SortOrder = req.SortOrder, SeoTitle = req.SeoTitle, SeoDescription = req.SeoDescription
         };
@@ -123,6 +124,7 @@ public class OfferingsController : ControllerBase
         service.IsBookable = req.IsBookable;
         service.IsActive = req.IsActive;
         service.IsAutoBook = req.IsAutoBook;
+        service.ExperienceType = req.ExperienceType;
         service.FeaturedImageAssetId = req.FeaturedImageAssetId;
         service.SortOrder = req.SortOrder;
         service.SeoTitle = req.SeoTitle;
@@ -460,6 +462,7 @@ public class OfferingsController : ControllerBase
         PriceType = s.PriceType, Price = s.Price, PriceMin = s.PriceMin, PriceMax = s.PriceMax,
         Currency = s.Currency, DurationMinutes = s.DurationMinutes, Location = s.Location,
         IsVirtual = s.IsVirtual, IsBookable = s.IsBookable, IsActive = s.IsActive, IsAutoBook = s.IsAutoBook, SortOrder = s.SortOrder,
+        ExperienceType = s.ExperienceType,
         FeaturedImageAssetId = s.FeaturedImageAssetId,
         FeaturedImageUrl = s.FeaturedImageAssetId.HasValue && imageUrls?.TryGetValue(s.FeaturedImageAssetId.Value, out var url) == true ? url : null,
         ExternalSquareItemId = s.ExternalSquareItemId, ExternalSquareVariationId = s.ExternalSquareVariationId
@@ -524,6 +527,7 @@ public class SaveServiceRequest
     public bool IsBookable { get; set; } = true;
     public bool IsActive { get; set; } = true;
     public bool IsAutoBook { get; set; }
+    public ExperienceType ExperienceType { get; set; } = ExperienceType.Group;
     public Guid? FeaturedImageAssetId { get; set; }
     public int SortOrder { get; set; }
     public string? SeoTitle { get; set; }

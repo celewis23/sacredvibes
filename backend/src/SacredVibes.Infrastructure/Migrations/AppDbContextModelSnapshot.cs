@@ -708,6 +708,12 @@ namespace SacredVibes.Infrastructure.Migrations
                     b.Property<string>("ExternalPaymentProvider")
                         .HasColumnType("text");
 
+                    b.Property<string>("ExternalSquareAppointmentId")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExternalSquareCustomerId")
+                        .HasColumnType("text");
+
                     b.Property<bool>("IsDeleted")
                         .HasColumnType("boolean");
 
@@ -2166,6 +2172,9 @@ namespace SacredVibes.Infrastructure.Migrations
                         .HasColumnType("text");
 
                     b.Property<int?>("DurationMinutes")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("ExperienceType")
                         .HasColumnType("integer");
 
                     b.Property<string>("ExternalSquareItemId")

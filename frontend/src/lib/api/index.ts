@@ -1,7 +1,7 @@
 import { apiClient } from './client'
 import type {
   ApiResponse, PagedResult, BlogPostSummary, BlogPost, BlogCategory, BlogTag,
-  Asset, ServiceOffering, EventOffering, Booking, BookingRequest,
+  Asset, ServiceOffering, EventOffering, Booking, BookingRequest, AvailabilitySlot,
   Subscriber, SubscriberTag, ConsentStatus, AuthResponse, Brand, Lead, DashboardStats,
   SitePage, AdminUser, ImportJob, SquareServiceCatalogSyncResult, SquareServicePushResult,
   EventbriteEventSyncResult, EventbriteEventPushResult, EventbriteDiagnosticsResult,
@@ -117,6 +117,9 @@ export const bookingsApi = {
 
   getBooking: (id: string) =>
     apiClient.get<ApiResponse<Booking>>(`/bookings/${id}`),
+
+  getAvailability: (serviceId: string, days = 14) =>
+    apiClient.get<ApiResponse<AvailabilitySlot[]>>(`/bookings/services/${serviceId}/availability`, { params: { days } }),
 
   getServices: (brandId?: string) =>
     apiClient.get<ApiResponse<ServiceOffering[]>>('/bookings/services', { params: brandId ? { brandId } : {} }),

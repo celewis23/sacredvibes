@@ -11,7 +11,7 @@ import { format } from 'date-fns'
 import Link from 'next/link'
 import { servicesApi, bookingsApi } from '@/lib/api'
 import { getBrandConfigBySlug, getBrandSlugFromPathname, toBrandPath, formatPrice } from '@/lib/brand/resolution'
-import type { ServiceOffering, EventOffering } from '@/types'
+import type { ServiceOffering, EventOffering, AvailabilitySlot } from '@/types'
 
 const schema = z.object({
   customerName: z.string().min(2, 'Name is required'),
@@ -242,6 +242,13 @@ function BookingInner() {
   const [selectedEvent, setSelectedEvent] = useState<EventOffering | null>(null)
   const [errorMsg, setErrorMsg] = useState('')
 
+  // Private, Square-linked sessions book against real Square availability instead of a
+  // freeform date/time request.
+  const [availableSlots, setAvailableSlots] = useState<AvailabilitySlot[]>([])
+  const [loadingSlots, setLoadingSlots] = useState(false)
+  const [selectedDay, setSelectedDay] = useState<string | null>(null)
+  const [selectedSlot, setSelectedSlot] = useState<AvailabilitySlot | null>(null)
+
   useEffect(() => {
     Promise.all([
       servicesApi.getServices({ brandId: brandConfig.id }),
@@ -276,6 +283,8 @@ function BookingInner() {
     setError,
   } = useForm<FormData>({ resolver: zodResolver(schema) })
 
+  const privateServices = services.filter(s => s.experienceType === 'Private')
+
   const offering = selectedService ?? selectedEvent
   const price = offering?.price ?? 0
   const currency = offering?.currency ?? 'USD'
@@ -290,9 +299,14 @@ function BookingInner() {
       ? 'SoundHealingEvent'
       : 'YogaEvent'
 
+  const isPrivateService = selectedService?.experienceType === 'Private'
+
   function selectService(s: ServiceOffering) {
     setSelectedService(s)
     setSelectedEvent(null)
+    setAvailableSlots([])
+    setSelectedDay(null)
+    setSelectedSlot(null)
     setStage('form')
   }
 
@@ -306,14 +320,43 @@ function BookingInner() {
     setStage('select')
     setSelectedService(null)
     setSelectedEvent(null)
+    setAvailableSlots([])
+    setSelectedDay(null)
+    setSelectedSlot(null)
     reset()
   }
+
+  // Fetch real Square availability for Private sessions once one is selected.
+  useEffect(() => {
+    if (!selectedService || !isPrivateService) return
+    setLoadingSlots(true)
+    bookingsApi.getAvailability(selectedService.id)
+      .then(res => setAvailableSlots(res.data.data ?? []))
+      .catch(() => setAvailableSlots([]))
+      .finally(() => setLoadingSlots(false))
+  }, [selectedService, isPrivateService])
+
+  const slotsByDay = availableSlots.reduce<Record<string, AvailabilitySlot[]>>((acc, slot) => {
+    const day = format(new Date(slot.startAt), 'yyyy-MM-dd')
+    acc[day] = acc[day] ? [...acc[day], slot] : [slot]
+    return acc
+  }, {})
+  const availableDays = Object.keys(slotsByDay).sort()
 
   const onSubmit = async (data: FormData) => {
     if (!offering) return
 
     let requestedStartAt: string | undefined
-    if (selectedService) {
+    let requestedSquareTeamMemberId: string | undefined
+
+    if (isPrivateService) {
+      if (!selectedSlot) {
+        toast.error('Please choose an available time')
+        return
+      }
+      requestedStartAt = selectedSlot.startAt
+      requestedSquareTeamMemberId = selectedSlot.teamMemberId
+    } else if (selectedService) {
       if (!data.requestedDate || !data.requestedTime) {
         setError('requestedDate', { message: 'Please choose a date and time' })
         return
@@ -341,16 +384,25 @@ function BookingInner() {
         currency,
         requestedStartAt,
         requestedTimeZone: selectedService ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined,
+        requestedSquareTeamMemberId,
         website: data.website,
       })
 
       const booking = bookingRes.data.data
       if (!booking) throw new Error('No booking returned')
 
+      if (booking.externalCheckoutUrl) {
+        // Instant private booking — go straight to Square's secure payment page, no
+        // separate "we'll review it" step, matching the data the customer just entered.
+        window.location.href = booking.externalCheckoutUrl
+        return
+      }
+
       router.push(toBrandPath(brandSlug, `/booking/confirmation?bookingId=${booking.id}`))
     } catch (err) {
       setStage('error')
-      setErrorMsg(err instanceof Error ? err.message : 'Something went wrong. Please try again.')
+      const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
+      setErrorMsg(message ?? (err instanceof Error ? err.message : 'Something went wrong. Please try again.'))
       toast.error('Booking failed')
     }
   }
@@ -395,7 +447,7 @@ function BookingInner() {
         <div className="container-sacred max-w-5xl mx-auto">
           <div className="mb-10">
             <h1 className="font-heading text-4xl text-sacred-900 mb-2">Book a Session</h1>
-            <p className="text-sacred-500 text-sm">Choose a service or upcoming event to get started.</p>
+            <p className="text-sacred-500 text-sm">Choose a private, one-on-one experience to get started.</p>
           </div>
 
           {loading ? (
@@ -404,21 +456,15 @@ function BookingInner() {
             </div>
           ) : (
             <>
-              <CarouselSection title="Services" count={services.length}>
-                {services.map(s => (
+              <CarouselSection title="Private Sessions" count={privateServices.length}>
+                {privateServices.map(s => (
                   <ServiceSelectCard key={s.id} service={s} onSelect={() => selectService(s)} />
                 ))}
               </CarouselSection>
 
-              <CarouselSection title="Upcoming Events" count={events.filter(e => e.isBookable || e.isSoldOut).length}>
-                {events.map(e => (
-                  <EventSelectCard key={e.id} event={e} onSelect={() => selectEvent(e)} />
-                ))}
-              </CarouselSection>
-
-              {services.length === 0 && events.length === 0 && (
+              {privateServices.length === 0 && (
                 <div className="text-center py-20 text-sacred-500">
-                  <p className="mb-4">No bookable offerings available right now.</p>
+                  <p className="mb-4">No private sessions available to book right now.</p>
                   <Link href="/contact" className="text-sm underline hover:text-sacred-800 transition-colors">
                     Contact us to schedule
                   </Link>
@@ -527,7 +573,62 @@ function BookingInner() {
               </div>
             </div>
 
-            {selectedService && (
+            {isPrivateService ? (
+              <div>
+                <label className="block text-sm font-medium text-sacred-800 mb-2">Choose a Time *</label>
+                {loadingSlots ? (
+                  <div className="flex items-center gap-2 text-sm text-sacred-500 py-3">
+                    <div className="w-4 h-4 border-2 border-sacred-200 border-t-sacred-700 rounded-full animate-spin" />
+                    Loading available times…
+                  </div>
+                ) : availableDays.length === 0 ? (
+                  <p className="text-sm text-sacred-500">
+                    No available times found right now. Please <Link href={toBrandPath(brandSlug, '/contact')} className="underline hover:text-sacred-800">contact us</Link> to schedule.
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex gap-2 overflow-x-auto pb-2 mb-3" style={{ scrollbarWidth: 'none' }}>
+                      {availableDays.map(day => (
+                        <button
+                          type="button"
+                          key={day}
+                          onClick={() => { setSelectedDay(day); setSelectedSlot(null) }}
+                          className={`shrink-0 px-4 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                            selectedDay === day
+                              ? 'bg-sacred-800 text-white border-sacred-800'
+                              : 'border-sacred-200 text-sacred-700 hover:border-sacred-400'
+                          }`}
+                        >
+                          {format(new Date(day + 'T00:00:00'), 'EEE, MMM d')}
+                        </button>
+                      ))}
+                    </div>
+
+                    {selectedDay && (
+                      <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                        {slotsByDay[selectedDay].map(slot => (
+                          <button
+                            type="button"
+                            key={slot.startAt}
+                            onClick={() => setSelectedSlot(slot)}
+                            className={`px-3 py-2 rounded-xl text-xs font-medium border transition-colors ${
+                              selectedSlot?.startAt === slot.startAt
+                                ? 'bg-sacred-800 text-white border-sacred-800'
+                                : 'border-sacred-200 text-sacred-700 hover:border-sacred-400'
+                            }`}
+                          >
+                            {format(new Date(slot.startAt), 'h:mm a')}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                )}
+                <p className="text-xs text-sacred-500 mt-3">
+                  These are real open times from our calendar — your session is booked and confirmed the moment you pay.
+                </p>
+              </div>
+            ) : selectedService && (
               <div className="grid sm:grid-cols-2 gap-5">
                 <div>
                   <label className="block text-sm font-medium text-sacred-800 mb-1">Preferred Date *</label>
@@ -566,15 +667,17 @@ function BookingInner() {
             <div className="pt-2">
               {!isFree && (
                 <p className="text-xs text-sacred-500 mb-4">
-                  We&apos;ll review your request and, once approved, email you a secure payment link to confirm your {formatPrice(price, offering?.priceType ?? 'Fixed', currency)} booking.
+                  {isPrivateService
+                    ? <>You&apos;ll be taken to a secure Square payment page to confirm your {formatPrice(price, offering?.priceType ?? 'Fixed', currency)} session — your spot is booked the moment payment completes.</>
+                    : <>We&apos;ll review your request and, once approved, email you a secure payment link to confirm your {formatPrice(price, offering?.priceType ?? 'Fixed', currency)} booking.</>}
                 </p>
               )}
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || (isPrivateService && !selectedSlot)}
                 className="w-full py-3.5 bg-sacred-800 text-white font-medium rounded-full hover:bg-sacred-900 disabled:opacity-50 transition-colors"
               >
-                {isSubmitting ? 'Submitting…' : isFree ? 'Confirm Booking' : 'Request Booking'}
+                {isSubmitting ? 'Submitting…' : isFree ? 'Confirm Booking' : isPrivateService ? 'Continue to Payment' : 'Request Booking'}
               </button>
             </div>
           </form>

@@ -44,7 +44,9 @@ export default async function ClassesPage() {
     ? (eventsRes.value.data.data ?? [])
     : []
 
-  const regularClasses  = services.filter(s => s.isActive)
+  // Private, one-on-one sessions book from Square availability under /booking — this
+  // page is only for recurring, publicly-joinable group classes.
+  const regularClasses  = services.filter(s => s.isActive && s.experienceType !== 'Private')
   const upcomingEvents  = events.filter(e => !e.isSoldOut || e.isBookable)
   const hasContent      = regularClasses.length > 0 || upcomingEvents.length > 0
 
