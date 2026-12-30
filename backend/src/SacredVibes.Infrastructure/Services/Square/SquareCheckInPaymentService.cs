@@ -278,6 +278,30 @@ public class SquareCheckInPaymentService : ISquareCheckInPaymentService
         };
     }
 
+    public async Task<SquareLocationResult> GetLocationAsync(CancellationToken ct = default)
+    {
+        ConfigureHeaders();
+        try
+        {
+            var response = await _http.GetAsync($"{BaseUrl}/v2/locations/{LocationId}", ct);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode)
+                return new SquareLocationResult { Success = false, Error = body };
+
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("location", out var location))
+                return new SquareLocationResult { Success = false, Error = "No location in response" };
+
+            var name = location.TryGetProperty("name", out var n) ? n.GetString() : null;
+            return new SquareLocationResult { Success = true, LocationName = name };
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception fetching Square location");
+            return new SquareLocationResult { Success = false, Error = ex.Message };
+        }
+    }
+
     private static string? Truncate(string? value, int maxLength) =>
         string.IsNullOrEmpty(value) || value.Length <= maxLength ? value : value[..maxLength];
 }

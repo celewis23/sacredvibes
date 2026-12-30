@@ -425,6 +425,21 @@ public class CheckInController : ControllerBase
         if (request.Method is PaymentMethod.TapOnPhone or PaymentMethod.Terminal)
             return StatusCode(501, ApiResponse<PaymentAttemptDto>.Fail($"{request.Method} isn't available yet."));
 
+        var settings = await GetOrCreateSettingsAsync(ct);
+        var methodEnabled = request.Method switch
+        {
+            PaymentMethod.TapOnPhone => settings.TapOnPhoneEnabled,
+            PaymentMethod.TypedCard => settings.TypedCardEnabled,
+            PaymentMethod.Cash => settings.CashEnabled,
+            PaymentMethod.Other => settings.OtherEnabled,
+            PaymentMethod.Terminal => settings.TerminalEnabled,
+            _ => false
+        };
+        if (!methodEnabled)
+            return BadRequest(ApiResponse<PaymentAttemptDto>.Fail($"{request.Method} is turned off in Square setup."));
+        if (!settings.TipPromptEnabled)
+            request.TipPercent = null;
+
         var tipCents = request.TipPercent is > 0
             ? (long)Math.Round(checkout.TotalBeforeTipCents * request.TipPercent.Value / 100m)
             : 0L;
@@ -645,5 +660,128 @@ public class CheckInController : ControllerBase
 
         await _db.SaveChangesAsync(ct);
         return Ok(ApiResponse<PaymentAttemptDto>.Ok(MapAttempt(attempt)));
+    }
+
+    // ── Payments (list/export) ────────────────────────────────────────────
+
+    [HttpGet("payments")]
+    public async Task<ActionResult<ApiResponse<List<PaymentsRowDto>>>> GetPayments([FromQuery] string? date, CancellationToken ct = default)
+    {
+        var rows = await LoadPaymentsRowsAsync(date, ct);
+        return Ok(ApiResponse<List<PaymentsRowDto>>.Ok(rows));
+    }
+
+    [HttpGet("payments/export")]
+    public async Task<IActionResult> ExportPayments([FromQuery] string? date, CancellationToken ct = default)
+    {
+        var rows = await LoadPaymentsRowsAsync(date, ct);
+
+        var sb = new System.Text.StringBuilder();
+        sb.AppendLine("Time,Client,Service,Method,Tip,Total,Refunded,Status");
+        foreach (var r in rows)
+        {
+            var eastern = TimeZoneInfo.ConvertTimeFromUtc(r.CompletedAt, EasternTimeZone);
+            sb.AppendLine(string.Join(',', new[]
+            {
+                eastern.ToString("yyyy-MM-dd HH:mm"),
+                CsvEscape(r.CustomerName),
+                CsvEscape(r.ServiceName),
+                r.Method.ToString(),
+                (r.TipCents / 100m).ToString("0.00"),
+                (r.TotalCents / 100m).ToString("0.00"),
+                (r.RefundedCents / 100m).ToString("0.00"),
+                r.Status.ToString()
+            }));
+        }
+
+        var fileName = $"payments-{(string.IsNullOrWhiteSpace(date) ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, EasternTimeZone)).ToString("yyyy-MM-dd") : date)}.csv";
+        return File(System.Text.Encoding.UTF8.GetBytes(sb.ToString()), "text/csv", fileName);
+    }
+
+    private static string CsvEscape(string value) =>
+        value.Contains(',') || value.Contains('"')
+            ? $"\"{value.Replace("\"", "\"\"")}\""
+            : value;
+
+    private async Task<List<PaymentsRowDto>> LoadPaymentsRowsAsync(string? date, CancellationToken ct)
+    {
+        var day = string.IsNullOrWhiteSpace(date)
+            ? DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, EasternTimeZone))
+            : DateOnly.Parse(date);
+        var (startUtc, endUtc) = EasternDayRangeUtc(day);
+
+        var attempts = await _db.PaymentAttempts
+            .Include(a => a.Refunds)
+            .Include(a => a.Checkout).ThenInclude(c => c.Visit).ThenInclude(v => v.Booking).ThenInclude(b => b.ServiceOffering)
+            .Where(a => a.Status == PaymentAttemptStatus.Completed
+                && a.CompletedAt != null && a.CompletedAt >= startUtc && a.CompletedAt < endUtc)
+            .OrderBy(a => a.CompletedAt)
+            .ToListAsync(ct);
+
+        return attempts.Select(a => new PaymentsRowDto
+        {
+            PaymentAttemptId = a.Id,
+            CompletedAt = a.CompletedAt!.Value,
+            CustomerName = a.Checkout.Visit.Booking.CustomerName,
+            ServiceName = a.Checkout.Visit.Booking.ServiceOffering?.Name ?? string.Empty,
+            Method = a.Method,
+            OtherType = a.OtherType,
+            TipCents = a.TipCents,
+            TotalCents = a.AmountCents + a.TipCents,
+            RefundedCents = a.Refunds.Where(r => r.Status == RefundStatus.Completed).Sum(r => r.AmountCents),
+            // Full/partial refund state is read off RefundedCents vs TotalCents; Status here is
+            // always Completed since only completed attempts are listed on the Payments page.
+            Status = PaymentAttemptStatus.Completed
+        }).ToList();
+    }
+
+    // ── Square setup ───────────────────────────────────────────────────────
+
+    [HttpGet("square/settings")]
+    public async Task<ActionResult<ApiResponse<SquareCheckInSettingsDto>>> GetSquareSettings(CancellationToken ct = default)
+    {
+        var settings = await GetOrCreateSettingsAsync(ct);
+        var location = await _squarePayments.GetLocationAsync(ct);
+
+        return Ok(ApiResponse<SquareCheckInSettingsDto>.Ok(new SquareCheckInSettingsDto
+        {
+            Connected = location.Success,
+            LocationName = location.LocationName,
+            TerminalDeviceId = settings.TerminalDeviceId,
+            TerminalPaired = !string.IsNullOrWhiteSpace(settings.TerminalDeviceId),
+            TapOnPhoneEnabled = settings.TapOnPhoneEnabled,
+            TypedCardEnabled = settings.TypedCardEnabled,
+            CashEnabled = settings.CashEnabled,
+            OtherEnabled = settings.OtherEnabled,
+            TerminalEnabled = settings.TerminalEnabled,
+            TipPromptEnabled = settings.TipPromptEnabled
+        }));
+    }
+
+    [HttpPut("square/settings")]
+    public async Task<ActionResult<ApiResponse<SquareCheckInSettingsDto>>> UpdateSquareSettings(
+        [FromBody] UpdateSquareCheckInSettingsRequest request, CancellationToken ct = default)
+    {
+        var settings = await GetOrCreateSettingsAsync(ct);
+        settings.TapOnPhoneEnabled = request.TapOnPhoneEnabled;
+        settings.TypedCardEnabled = request.TypedCardEnabled;
+        settings.CashEnabled = request.CashEnabled;
+        settings.OtherEnabled = request.OtherEnabled;
+        settings.TerminalEnabled = request.TerminalEnabled;
+        settings.TipPromptEnabled = request.TipPromptEnabled;
+        await _db.SaveChangesAsync(ct);
+
+        return await GetSquareSettings(ct);
+    }
+
+    private async Task<SquareCheckInSettings> GetOrCreateSettingsAsync(CancellationToken ct)
+    {
+        var settings = await _db.SquareCheckInSettings.FirstOrDefaultAsync(ct);
+        if (settings is not null) return settings;
+
+        settings = new SquareCheckInSettings();
+        await _db.SquareCheckInSettings.AddAsync(settings, ct);
+        await _db.SaveChangesAsync(ct);
+        return settings;
     }
 }

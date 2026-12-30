@@ -16,6 +16,16 @@ public interface ISquareCheckInPaymentService
     Task<SquareCreatePaymentResult> GetPaymentAsync(string squarePaymentId, CancellationToken ct = default);
 
     Task<SquareRefundResult> CreateRefundAsync(SquareRefundRequest request, CancellationToken ct = default);
+
+    // Used by the Square setup page's connection-status check.
+    Task<SquareLocationResult> GetLocationAsync(CancellationToken ct = default);
+}
+
+public class SquareLocationResult
+{
+    public bool Success { get; set; }
+    public string? LocationName { get; set; }
+    public string? Error { get; set; }
 }
 
 public class SquareCreatePaymentRequest
