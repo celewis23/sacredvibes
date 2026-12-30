@@ -5,7 +5,7 @@ import { dashboardApi, emailApi } from '@/lib/api'
 import {
   Users, BookOpen, Calendar, TrendingUp,
   Mail, Globe, PlayCircle, CalendarPlus,
-  ShoppingBag, Upload, PenLine, Send, Plus,
+  ShoppingBag, Upload, PenLine, Send, Plus, UserCheck,
 } from 'lucide-react'
 import { format, formatDistanceToNow } from 'date-fns'
 import Link from 'next/link'
@@ -101,11 +101,27 @@ export default function AdminDashboard() {
   return (
     <div className="p-6 lg:p-8 space-y-8">
       {/* Header */}
-      <div>
-        <h1 className="font-heading text-display-sm text-sacred-900">Dashboard</h1>
-        <p className="text-sm text-sacred-500 mt-1">
-          {format(new Date(), 'EEEE, MMMM d, yyyy')}
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
+        <div>
+          <h1 className="font-heading text-display-sm text-sacred-900">Dashboard</h1>
+          <p className="text-sm text-sacred-500 mt-1">
+            {format(new Date(), 'EEEE, MMMM d, yyyy')}
+          </p>
+        </div>
+        <Link
+          href="/admin/check-in"
+          className="w-full sm:w-auto flex flex-col items-center sm:items-end gap-0.5 bg-yoga-700 hover:bg-yoga-800 transition-colors text-white rounded-xl px-5 py-3 sm:py-2.5"
+        >
+          <span className="flex items-center gap-2 font-medium text-sm">
+            <UserCheck size={16} />
+            Check In / Out
+          </span>
+          <span className="text-xs text-yoga-100">
+            {(data?.sessionsLeftToday ?? 0) > 0
+              ? `${data?.sessionsLeftToday} session${data?.sessionsLeftToday === 1 ? '' : 's'} left today`
+              : 'No sessions left today'}
+          </span>
+        </Link>
       </div>
 
       {/* Stat cards */}

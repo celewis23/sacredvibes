@@ -511,6 +511,7 @@ export interface DashboardStats {
   newLeadsThisWeek: number
   totalBookings: number
   pendingBookings: number
+  sessionsLeftToday: number
   totalAssets: number
   totalStorageBytes: number
   totalBlogPosts: number
@@ -883,4 +884,100 @@ export interface Lead {
   newsletterOptIn: boolean
   adminNotes?: string
   createdAt: string
+}
+
+// ── Check In / Out ────────────────────────────────────────────────────────────
+
+export type VisitDisplayStatus = 'Pending' | 'Confirmed' | 'InSession' | 'Paid' | 'NoShow'
+export type CheckoutPaymentStatus = 'Unpaid' | 'Pending' | 'Paid' | 'PartiallyRefunded' | 'Refunded'
+export type CheckoutLineKind = 'Service' | 'Item' | 'Discount'
+export type PaymentMethod = 'TapOnPhone' | 'TypedCard' | 'Cash' | 'Other' | 'Terminal'
+export type OtherPaymentType = 'Zelle' | 'CashApp' | 'Check'
+export type PaymentAttemptStatus = 'Created' | 'Pending' | 'Completed' | 'Failed' | 'Canceled' | 'Unknown'
+
+export interface VisitListItem {
+  bookingId: string
+  visitId: string
+  requestedStartAt: string | null
+  customerName: string
+  serviceName: string
+  amountDue: number
+  displayStatus: VisitDisplayStatus
+}
+
+export interface CheckoutLine {
+  id: string
+  description: string
+  amountCents: number
+  kind: CheckoutLineKind
+  sortOrder: number
+}
+
+export interface PaymentAttempt {
+  id: string
+  method: PaymentMethod
+  otherType: OtherPaymentType | null
+  amountCents: number
+  tipCents: number
+  status: PaymentAttemptStatus
+  failureCode: string | null
+  cardBrand: string | null
+  cardLastFour: string | null
+  completedAt: string | null
+  refundedCents: number
+}
+
+export interface Checkout {
+  id: string
+  visitId: string
+  subtotalCents: number
+  discountCents: number
+  totalBeforeTipCents: number
+  paymentStatus: CheckoutPaymentStatus
+  lines: CheckoutLine[]
+  activeAttempt: PaymentAttempt | null
+  attempts: PaymentAttempt[]
+}
+
+export interface VisitDetail {
+  bookingId: string
+  visitId: string
+  bookingStatus: string
+  visitStatus: string
+  requestedStartAt: string | null
+  customerName: string
+  customerEmail: string | null
+  customerPhone: string | null
+  serviceName: string
+  amountDue: number
+  checkedInAt: string | null
+  completedAt: string | null
+  displayStatus: VisitDisplayStatus
+  checkout: Checkout | null
+}
+
+export interface PaymentsRow {
+  paymentAttemptId: string
+  completedAt: string
+  customerName: string
+  serviceName: string
+  method: PaymentMethod
+  otherType: OtherPaymentType | null
+  tipCents: number
+  totalCents: number
+  refundedCents: number
+  status: PaymentAttemptStatus
+}
+
+export interface SquareCheckInSettings {
+  connected: boolean
+  locationName: string | null
+  terminalDeviceId: string | null
+  terminalPaired: boolean
+  tapOnPhoneEnabled: boolean
+  typedCardEnabled: boolean
+  cashEnabled: boolean
+  otherEnabled: boolean
+  terminalEnabled: boolean
+  tipPromptEnabled: boolean
 }

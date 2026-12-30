@@ -8,6 +8,7 @@ import {
   Users, Upload, MessageSquare, Settings, LogOut, Globe, Megaphone,
   BarChart2, ChevronRight, X, UserCog, Mail, PlayCircle, AlignJustify,
   FolderOpen, FileText, Newspaper, LayoutTemplate, FileSignature,
+  UserCheck, CreditCard,
 } from 'lucide-react'
 import { useState } from 'react'
 import { useAuth } from '@/lib/auth/context'
@@ -53,6 +54,8 @@ const navGroups: NavGroup[] = [
       { label: 'Events', href: '/admin/events', icon: Calendar },
       { label: 'Bookings', href: '/admin/bookings', icon: BarChart2 },
       { label: 'Calendar', href: '/admin/calendar', icon: CalendarDays },
+      { label: 'Check In / Out', href: '/admin/check-in', icon: UserCheck },
+      { label: 'Payments', href: '/admin/payments', icon: CreditCard },
     ]
   },
   {

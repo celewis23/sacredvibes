@@ -15,6 +15,8 @@ import type {
   NewsletterTemplate, NewsletterBannerFields, Newsletter, NewsletterListItem,
   NewsletterStatus, NewsletterRecipientLog,
   Proposal, ProposalListItem, ProposalStatus, ProposalBannerFields, PublicProposal,
+  VisitListItem, VisitDetail, PaymentMethod, OtherPaymentType, PaymentAttempt,
+  PaymentsRow, SquareCheckInSettings,
 } from '@/types'
 
 // ── Auth ──────────────────────────────────────────────────────────────────────
@@ -766,4 +768,75 @@ export const projectsApi = {
 
   reorderTracks: (id: string, ids: string[]) =>
     apiClient.patch(`/projects/${id}/tracks/reorder`, { ids }),
+}
+
+// ── Check In / Out ────────────────────────────────────────────────────────────
+
+export const checkInApi = {
+  getVisits: (date?: string) =>
+    apiClient.get<ApiResponse<VisitListItem[]>>('/admin/check-in/visits', { params: date ? { date } : {} }),
+
+  getVisit: (visitId: string) =>
+    apiClient.get<ApiResponse<VisitDetail>>(`/admin/check-in/visits/${visitId}`),
+
+  addWalkIn: (data: { customerName: string; customerEmail?: string; customerPhone?: string; serviceOfferingId: string }) =>
+    apiClient.post<ApiResponse<VisitDetail>>('/admin/check-in/visits/walk-in', data),
+
+  confirmAndCheckIn: (visitId: string) =>
+    apiClient.post<ApiResponse<VisitDetail>>(`/admin/check-in/visits/${visitId}/confirm-check-in`),
+
+  checkIn: (visitId: string) =>
+    apiClient.post<ApiResponse<VisitDetail>>(`/admin/check-in/visits/${visitId}/check-in`),
+
+  undoCheckIn: (visitId: string) =>
+    apiClient.post<ApiResponse<VisitDetail>>(`/admin/check-in/visits/${visitId}/undo-check-in`),
+
+  markNoShow: (visitId: string) =>
+    apiClient.post<ApiResponse<VisitDetail>>(`/admin/check-in/visits/${visitId}/no-show`),
+
+  undoNoShow: (visitId: string) =>
+    apiClient.post<ApiResponse<VisitDetail>>(`/admin/check-in/visits/${visitId}/undo-no-show`),
+
+  saveCheckout: (visitId: string, data: {
+    items: { description: string; amountCents: number }[]
+    discounts: { description: string; amountCents: number }[]
+  }) =>
+    apiClient.post<ApiResponse<VisitDetail['checkout']>>(`/admin/check-in/visits/${visitId}/checkout`, data),
+
+  pay: (checkoutId: string, data: {
+    method: PaymentMethod
+    tipPercent?: number | null
+    cardToken?: string
+    cashReceivedCents?: number
+    otherType?: OtherPaymentType
+  }) =>
+    apiClient.post<ApiResponse<PaymentAttempt>>(`/admin/check-in/checkouts/${checkoutId}/pay`, data),
+
+  cancelAttempt: (attemptId: string) =>
+    apiClient.post<ApiResponse<PaymentAttempt>>(`/admin/check-in/payment-attempts/${attemptId}/cancel`),
+
+  getAttempt: (attemptId: string) =>
+    apiClient.get<ApiResponse<PaymentAttempt>>(`/admin/check-in/payment-attempts/${attemptId}`),
+
+  refund: (attemptId: string, data: { amountCents: number; reason?: string }) =>
+    apiClient.post<ApiResponse<PaymentAttempt>>(`/admin/check-in/payment-attempts/${attemptId}/refund`, data),
+
+  getPayments: (date?: string) =>
+    apiClient.get<ApiResponse<PaymentsRow[]>>('/admin/check-in/payments', { params: date ? { date } : {} }),
+
+  exportPayments: (date?: string) =>
+    apiClient.get('/admin/check-in/payments/export', { params: date ? { date } : {}, responseType: 'blob' }),
+
+  getSquareSettings: () =>
+    apiClient.get<ApiResponse<SquareCheckInSettings>>('/admin/check-in/square/settings'),
+
+  updateSquareSettings: (data: {
+    tapOnPhoneEnabled: boolean
+    typedCardEnabled: boolean
+    cashEnabled: boolean
+    otherEnabled: boolean
+    terminalEnabled: boolean
+    tipPromptEnabled: boolean
+  }) =>
+    apiClient.put<ApiResponse<SquareCheckInSettings>>('/admin/check-in/square/settings', data),
 }
