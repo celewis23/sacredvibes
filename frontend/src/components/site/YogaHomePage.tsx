@@ -289,7 +289,7 @@ export default async function YogaHomePage({ brand }: Props) {
         heading="Align. Restore. Elevate."
         subheading="Merging Ancient Sacred Wellness with Modern Life"
         primaryCta={{ label: 'Begin Your Journey', href: '/booking' }}
-        secondaryCta={{ label: 'Book a Session',   href: '/classes' }}
+        secondaryCta={{ label: 'Book a Session',   href: '/booking' }}
         colorScheme="yoga"
         variant="left"
         imageUrl="/images/hero-bg.png"

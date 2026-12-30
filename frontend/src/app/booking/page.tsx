@@ -391,14 +391,9 @@ function BookingInner() {
       const booking = bookingRes.data.data
       if (!booking) throw new Error('No booking returned')
 
-      if (booking.externalCheckoutUrl) {
-        // Instant private booking — go straight to Square's secure payment page, no
-        // separate "we'll review it" step, matching the data the customer just entered.
-        window.location.href = booking.externalCheckoutUrl
-        return
-      }
-
-      router.push(toBrandPath(brandSlug, `/booking/confirmation?bookingId=${booking.id}`))
+      const confirmationParams = new URLSearchParams({ bookingId: booking.id })
+      if (isPrivateService) confirmationParams.set('instant', '1')
+      router.push(toBrandPath(brandSlug, `/booking/confirmation?${confirmationParams.toString()}`))
     } catch (err) {
       setStage('error')
       const message = (err as { response?: { data?: { message?: string } } })?.response?.data?.message
@@ -668,7 +663,7 @@ function BookingInner() {
               {!isFree && (
                 <p className="text-xs text-sacred-500 mb-4">
                   {isPrivateService
-                    ? <>You&apos;ll be taken to a secure Square payment page to confirm your {formatPrice(price, offering?.priceType ?? 'Fixed', currency)} session — your spot is booked the moment payment completes.</>
+                    ? <>Your spot is booked instantly — no payment needed now. Your {formatPrice(price, offering?.priceType ?? 'Fixed', currency)} session is paid at the studio when you check in.</>
                     : <>We&apos;ll review your request and, once approved, email you a secure payment link to confirm your {formatPrice(price, offering?.priceType ?? 'Fixed', currency)} booking.</>}
                 </p>
               )}
@@ -677,7 +672,7 @@ function BookingInner() {
                 disabled={isSubmitting || (isPrivateService && !selectedSlot)}
                 className="w-full py-3.5 bg-sacred-800 text-white font-medium rounded-full hover:bg-sacred-900 disabled:opacity-50 transition-colors"
               >
-                {isSubmitting ? 'Submitting…' : isFree ? 'Confirm Booking' : isPrivateService ? 'Continue to Payment' : 'Request Booking'}
+                {isSubmitting ? 'Submitting…' : isFree ? 'Confirm Booking' : isPrivateService ? 'Confirm Booking' : 'Request Booking'}
               </button>
             </div>
           </form>

@@ -129,15 +129,13 @@ public class BookingsController : ControllerBase
         {
             var instantResult = await TryBookInstantPrivateAsync(booking, requestedService!, request.RequestedSquareTeamMemberId!, ct);
             if (instantResult is not null)
-                return instantResult; // booking failed or payment link couldn't be created — error already returned
+                return instantResult; // the Square appointment couldn't be booked — error already returned
         }
 
         var dto = await GetBookingDtoAsync(booking.Id, ct) ?? MapToDto(booking);
         var notifData = ToNotificationData(booking, dto);
-        if (isAutoBook)
+        if (isAutoBook || isInstantPrivate)
             await _notifications.SendBookingConfirmedAsync(notifData, ct);
-        else if (isInstantPrivate)
-            await _notifications.SendBookingApprovedPendingPaymentAsync(notifData, booking.ExternalCheckoutUrl!, ct);
         else
             await _notifications.SendBookingReceivedAsync(notifData, ct);
         await _notifications.SendAdminNewBookingAsync(notifData, ct);
@@ -161,10 +159,11 @@ public class BookingsController : ControllerBase
             ApiResponse<BookingDto>.Ok(dto!));
     }
 
-    // Books the real Square appointment against the slot the customer picked, then creates
-    // the Square payment-link checkout for it. Returns null on success (caller continues);
-    // returns an error ActionResult if either step failed, in which case any Square
-    // appointment created is rolled back so nothing is left half-done.
+    // Books the real Square appointment against the slot the customer picked. Payment is not
+    // collected here — Shanna checks clients in/out and charges them in Square at the
+    // appointment itself, so a confirmed appointment on her Square calendar is the whole job.
+    // Returns null on success (caller continues); returns an error ActionResult if booking
+    // the Square appointment failed (e.g. the slot was just taken by someone else).
     private async Task<ActionResult<ApiResponse<BookingDto>>?> TryBookInstantPrivateAsync(
         Domain.Entities.Booking booking, Domain.Entities.ServiceOffering service, string teamMemberId, CancellationToken ct)
     {
@@ -190,34 +189,11 @@ public class BookingsController : ControllerBase
 
         booking.ExternalSquareAppointmentId = squareBooking.SquareBookingId;
         booking.ExternalSquareCustomerId = squareBooking.SquareCustomerId;
-
-        var returnUrl = _config["Booking:CheckoutReturnUrl"] ?? "https://sacredvibesyoga.com/booking/confirmation";
-        var cancelUrl = _config["Booking:CheckoutCancelUrl"] ?? "https://sacredvibesyoga.com/booking/cancelled";
-        var bookingDto = MapToDto(booking);
-
-        try
-        {
-            var checkout = await _square.CreateCheckoutAsync(
-                new CreateCheckoutRequest { BookingId = booking.Id, ReturnUrl = returnUrl, CancelUrl = cancelUrl },
-                bookingDto, ct);
-
-            booking.ExternalPaymentProvider = "Square";
-            booking.ExternalBookingId = checkout.ExternalCheckoutId;
-            booking.ExternalCheckoutUrl = checkout.CheckoutUrl;
-            booking.Status = BookingStatus.Confirmed;
-            booking.ConfirmedAt = DateTime.UtcNow;
-            await _db.SaveChangesAsync(ct);
-            return null;
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Checkout creation failed after Square appointment was booked for booking {BookingId}; rolling back the appointment", booking.Id);
-            await _square.CancelSquareBookingAsync(squareBooking.SquareBookingId!, ct);
-            booking.Status = BookingStatus.Denied;
-            booking.CancellationReason = "Payment setup failed.";
-            await _db.SaveChangesAsync(ct);
-            return StatusCode(502, ApiResponse<BookingDto>.Fail("Could not set up payment for this booking. Please try again."));
-        }
+        booking.ExternalPaymentProvider = "Square";
+        booking.Status = BookingStatus.Confirmed;
+        booking.ConfirmedAt = DateTime.UtcNow;
+        await _db.SaveChangesAsync(ct);
+        return null;
     }
 
     [AllowAnonymous]
