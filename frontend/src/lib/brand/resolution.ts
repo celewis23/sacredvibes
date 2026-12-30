@@ -111,6 +111,10 @@ export function getBrandIdBySlug(slug: BrandSlug): string {
   return BRAND_IDS[slug]
 }
 
+export function getBrandSlugById(id: string): BrandSlug | undefined {
+  return (Object.entries(BRAND_IDS).find(([, brandId]) => brandId === id)?.[0] as BrandSlug | undefined)
+}
+
 export function getBrandBasePath(brand: BrandContext | BrandSlug): string {
   const slug = typeof brand === 'string' ? brand : brand.slug
   return BRAND_BASE_PATHS[slug]

@@ -10,7 +10,7 @@ import { ChevronLeft, ChevronRight, Clock, Calendar, MapPin, Users, ArrowLeft } 
 import { format } from 'date-fns'
 import Link from 'next/link'
 import { servicesApi, bookingsApi } from '@/lib/api'
-import { getBrandConfigBySlug, getBrandSlugFromPathname, toBrandPath, formatPrice } from '@/lib/brand/resolution'
+import { getBrandConfigBySlug, getBrandSlugFromPathname, getBrandSlugById, toBrandPath, formatPrice } from '@/lib/brand/resolution'
 import type { ServiceOffering, EventOffering, AvailabilitySlot } from '@/types'
 
 const schema = z.object({
@@ -251,7 +251,10 @@ function BookingInner() {
 
   useEffect(() => {
     Promise.all([
-      servicesApi.getServices({ brandId: brandConfig.id }),
+      // Private, Square-linked sessions are fetched across all brands — she runs them as one
+      // practitioner, and for now /booking is the single place to book any of them regardless
+      // of which sub-brand page they're marketed on.
+      servicesApi.getServices({}),
       servicesApi.getEvents({ brandId: brandConfig.id, upcomingOnly: true }),
     ])
       .then(([sRes, eRes]) => {
@@ -289,13 +292,16 @@ function BookingInner() {
   const price = offering?.price ?? 0
   const currency = offering?.currency ?? 'USD'
   const isFree = !offering || offering.priceType === 'Free' || price === 0
+  // Private sessions are fetched across all brands, so the booking's category must follow
+  // the selected service's own brand, not whichever brand's page happened to render it.
+  const offeringBrandSlug = getBrandSlugById(selectedService?.brandId ?? selectedEvent?.brandId ?? '') ?? brandSlug
   const bookingType = selectedService
-    ? brandSlug === 'sacred-hands'
+    ? offeringBrandSlug === 'sacred-hands'
       ? 'MassageService'
-      : brandSlug === 'sacred-sound'
+      : offeringBrandSlug === 'sacred-sound'
         ? 'SoundHealingClass'
         : 'YogaClass'
-    : brandSlug === 'sacred-sound'
+    : offeringBrandSlug === 'sacred-sound'
       ? 'SoundHealingEvent'
       : 'YogaEvent'
 
@@ -372,7 +378,7 @@ function BookingInner() {
     setStage('processing')
     try {
       const bookingRes = await bookingsApi.createBooking({
-        brandId: brandConfig.id,
+        brandId: selectedService?.brandId ?? selectedEvent?.brandId ?? brandConfig.id,
         customerName: data.customerName,
         customerEmail: data.customerEmail,
         customerPhone: data.customerPhone,
