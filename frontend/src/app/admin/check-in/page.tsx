@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo, useState } from 'react'
+import { Suspense, useMemo, useState } from 'react'
 import { useQuery, useQueryClient, useMutation } from '@tanstack/react-query'
 import { checkInApi, servicesApi } from '@/lib/api'
 import type {
@@ -18,6 +18,8 @@ import Badge from '@/components/ui/badge'
 import Button from '@/components/ui/button'
 import Input from '@/components/ui/input'
 import { toast } from 'sonner'
+import { useSearchParams } from 'next/navigation'
+import { buildSquarePosUrl, detectSquarePosPlatform, encodePosState } from '@/lib/squarePos'
 
 function todayIso() {
   return format(new Date(), 'yyyy-MM-dd')
@@ -36,8 +38,17 @@ const STATUS_BADGE: Record<VisitListItem['displayStatus'], { label: string; vari
 }
 
 export default function CheckInOutPage() {
-  const [date, setDate] = useState(todayIso())
-  const [selectedVisitId, setSelectedVisitId] = useState<string | null>(null)
+  return (
+    <Suspense fallback={null}>
+      <CheckInOutPageInner />
+    </Suspense>
+  )
+}
+
+function CheckInOutPageInner() {
+  const searchParams = useSearchParams()
+  const [date, setDate] = useState(() => searchParams.get('date') || todayIso())
+  const [selectedVisitId, setSelectedVisitId] = useState<string | null>(() => searchParams.get('visit'))
   const [showWalkIn, setShowWalkIn] = useState(false)
   const qc = useQueryClient()
 
@@ -437,10 +448,12 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
   const [otherType, setOtherType] = useState<OtherPaymentType>('Zelle')
   const [cashReceived, setCashReceived] = useState('')
   const [cardTokenizer, setCardTokenizer] = useState<(() => Promise<{ token?: string; error?: string }>) | null>(null)
+  const [launchingPos, setLaunchingPos] = useState(false)
   const qc = useQueryClient()
 
   const tipCents = tipPercent ? Math.round(checkout.totalBeforeTipCents * tipPercent / 100) : 0
   const totalDue = checkout.totalBeforeTipCents + tipCents
+  const posPlatform = useMemo(() => detectSquarePosPlatform(), [])
 
   const pay = useMutation({
     mutationFn: async () => {
@@ -457,9 +470,36 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
         cashReceivedCents: method === 'Cash' && cashReceived ? Math.round(parseFloat(cashReceived) * 100) : undefined,
       })
     },
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['check-in-visit-detail', visit.visitId] }); onChanged() },
+    onSuccess: (res) => {
+      qc.invalidateQueries({ queryKey: ['check-in-visit-detail', visit.visitId] })
+      onChanged()
+      if (method === 'TapOnPhone') {
+        const attempt = res.data?.data
+        if (attempt) launchSquarePos(attempt.id, attempt.amountCents + attempt.tipCents)
+      }
+    },
     onError: (e: any) => toast.error(e?.response?.data?.message ?? e?.message ?? 'Payment failed'),
   })
+
+  function launchSquarePos(attemptId: string, amountCents: number) {
+    const appId = process.env.NEXT_PUBLIC_SQUARE_APPLICATION_ID
+    const locationId = process.env.NEXT_PUBLIC_SQUARE_LOCATION_ID
+    if (!appId || !locationId || posPlatform === 'unsupported') {
+      toast.error('Tap on phone isn\u2019t set up on this device yet.')
+      return
+    }
+    setLaunchingPos(true)
+    const visitDate = visit.requestedStartAt ? visit.requestedStartAt.slice(0, 10) : todayIso()
+    const state = encodePosState(attemptId, visit.visitId, visitDate)
+    const callbackUrl = `${window.location.origin}/admin/check-in/pos-callback`
+    const note = `Sacred Vibes \u2014 ${visit.serviceName} \u2014 ${visit.customerName}`
+    const url = buildSquarePosUrl({ platform: posPlatform, amountCents, appId, locationId, callbackUrl, state, note })
+    if (posPlatform === 'ios') {
+      window.location.href = url
+    } else {
+      window.open(url, '_self')
+    }
+  }
 
   const changeDue = method === 'Cash' && cashReceived
     ? Math.max(0, Math.round(parseFloat(cashReceived) * 100) - totalDue)
@@ -501,7 +541,9 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
       {method === 'TapOnPhone' && (
         <div className="mb-4 rounded-xl bg-sacred-100 p-4 text-sm text-sacred-600 flex items-center gap-3">
           <QrCode size={28} className="text-sacred-400 shrink-0" />
-          Tap on phone isn't set up yet — use Cash, Type in card, or Other for now.
+          {posPlatform === 'unsupported'
+            ? 'This only works from her phone\u2019s own browser.'
+            : 'Opens Square POS on this phone with the amount ready \u2014 she taps the customer\u2019s card or phone, then it comes back here.'}
         </div>
       )}
 
@@ -548,11 +590,17 @@ function PayPanel({ visit, checkout, onBack, onChanged }: {
 
       <div className="flex gap-2">
         <Button
-          disabled={pay.isPending || method === 'TapOnPhone' || (method === 'TypedCard' && !cardTokenizer) || !!cashTooLow}
+          disabled={
+            pay.isPending || launchingPos ||
+            (method === 'TapOnPhone' && posPlatform === 'unsupported') ||
+            (method === 'TypedCard' && !cardTokenizer) || !!cashTooLow
+          }
           onClick={() => pay.mutate()}
-          isLoading={pay.isPending}
+          isLoading={pay.isPending || launchingPos}
         >
-          {method === 'Cash' ? `Mark ${money(totalDue)} paid in cash` : 'Pay'}
+          {method === 'Cash' ? `Mark ${money(totalDue)} paid in cash`
+            : method === 'TapOnPhone' ? `Open Square POS for ${money(totalDue)}`
+            : 'Pay'}
         </Button>
         <Button variant="outline" onClick={onBack}>Back</Button>
       </div>

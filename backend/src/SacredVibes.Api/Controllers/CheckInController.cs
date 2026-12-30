@@ -95,7 +95,64 @@ public class CheckInController : ControllerBase
             .FirstOrDefaultAsync(v => v.Id == visitId, ct);
         if (visit is null) return NotFound();
 
+        var pendingTap = visit.Checkout?.PaymentAttempts
+            .Where(a => a.Method == PaymentMethod.TapOnPhone && a.Status is PaymentAttemptStatus.Created or PaymentAttemptStatus.Pending)
+            .OrderByDescending(a => a.CreatedAt)
+            .FirstOrDefault();
+        if (pendingTap is not null)
+            await ReconcileTapOnPhoneAsync(pendingTap, visit.Checkout!, ct);
+
         return Ok(ApiResponse<VisitDetailDto>.Ok(MapVisitDetail(visit)));
+    }
+
+    // Tap-on-phone has no verifiable callback (Square's own docs don't sign it), so the
+    // browser coming back from the deep link proves nothing by itself. This is the one
+    // source of truth: list what actually posted at her location and match by amount,
+    // the same way a Cash/Other payment's amount is only ever what staff entered — except
+    // here Square itself is the one recording the amount, not us.
+    private async Task ReconcileTapOnPhoneAsync(PaymentAttempt attempt, Checkout checkout, CancellationToken ct)
+    {
+        // Give Square's POS app a moment to actually post the payment before polling.
+        if (attempt.CreatedAt > DateTime.UtcNow.AddSeconds(-4)) return;
+
+        // Past 5 minutes, stop guessing — leave it for staff to resolve from the Payments
+        // page (rule #4: never assume failed just because we stopped hearing about it).
+        if (attempt.CreatedAt < DateTime.UtcNow.AddMinutes(-5))
+        {
+            if (attempt.Status != PaymentAttemptStatus.Unknown)
+            {
+                attempt.Status = PaymentAttemptStatus.Unknown;
+                await _db.SaveChangesAsync(ct);
+            }
+            return;
+        }
+
+        List<SquareCreatePaymentResult> recent;
+        try
+        {
+            recent = await _squarePayments.ListPaymentsSinceAsync(attempt.CreatedAt.AddMinutes(-1), ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception reconciling tap-on-phone attempt {AttemptId}", attempt.Id);
+            return;
+        }
+        if (recent.Count == 0) return;
+
+        var alreadyClaimed = await _db.PaymentAttempts
+            .Where(a => a.SquarePaymentId != null)
+            .Select(a => a.SquarePaymentId!)
+            .ToListAsync(ct);
+
+        var expectedTotal = attempt.AmountCents + attempt.TipCents;
+        var match = recent.FirstOrDefault(p =>
+            p.Success &&
+            !string.IsNullOrWhiteSpace(p.SquarePaymentId) &&
+            !alreadyClaimed.Contains(p.SquarePaymentId!) &&
+            p.AmountCents + p.TipCents == expectedTotal);
+        if (match is null) return;
+
+        await ApplySuccessfulPaymentAsync(attempt, checkout, match, ct);
     }
 
     private async Task EnsureVisitsExistAsync(List<Guid> bookingIds, CancellationToken ct)
@@ -422,7 +479,7 @@ public class CheckInController : ControllerBase
         if (checkout.PaymentAttempts.Any(a => a.Status is PaymentAttemptStatus.Created or PaymentAttemptStatus.Pending or PaymentAttemptStatus.Unknown))
             return BadRequest(ApiResponse<PaymentAttemptDto>.Fail("A payment is already in progress for this checkout."));
 
-        if (request.Method is PaymentMethod.TapOnPhone or PaymentMethod.Terminal)
+        if (request.Method is PaymentMethod.Terminal)
             return StatusCode(501, ApiResponse<PaymentAttemptDto>.Fail($"{request.Method} isn't available yet."));
 
         var settings = await GetOrCreateSettingsAsync(ct);
@@ -459,6 +516,14 @@ public class CheckInController : ControllerBase
         };
         await _db.PaymentAttempts.AddAsync(attempt, ct);
         await _db.SaveChangesAsync(ct);
+
+        if (request.Method is PaymentMethod.TapOnPhone)
+        {
+            // Nothing to call yet — the Square POS app on her phone creates the actual
+            // payment once she taps. GetVisit reconciles it against Square's own record
+            // (rule #3/#4) — we never trust the deep link's own return trip for money.
+            return Ok(ApiResponse<PaymentAttemptDto>.Ok(MapAttempt(attempt)));
+        }
 
         var note = $"Sacred Vibes — {checkout.Visit.Booking.ServiceOffering?.Name ?? "Session"} — {checkout.Visit.Booking.CustomerName}";
 

@@ -199,6 +199,41 @@ public class SquareCheckInPaymentService : ISquareCheckInPaymentService
         }
     }
 
+    public async Task<List<SquareCreatePaymentResult>> ListPaymentsSinceAsync(DateTime sinceUtc, CancellationToken ct = default)
+    {
+        ConfigureHeaders();
+        var results = new List<SquareCreatePaymentResult>();
+        try
+        {
+            var beginTime = sinceUtc.ToString("yyyy-MM-ddTHH:mm:ssZ");
+            var url = $"{BaseUrl}/v2/payments?location_id={LocationId}&begin_time={beginTime}&sort_order=ASC";
+            var response = await _http.GetAsync(url, ct);
+            var body = await response.Content.ReadAsStringAsync(ct);
+            if (!response.IsSuccessStatusCode)
+            {
+                _logger.LogError("Square ListPayments failed: {Status} {Body}", response.StatusCode, body);
+                return results;
+            }
+
+            using var doc = JsonDocument.Parse(body);
+            if (!doc.RootElement.TryGetProperty("payments", out var payments))
+                return results;
+
+            foreach (var payment in payments.EnumerateArray())
+            {
+                var result = MapPayment(payment);
+                result.Found = true;
+                results.Add(result);
+            }
+            return results;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Exception listing Square payments since {SinceUtc}", sinceUtc);
+            return results;
+        }
+    }
+
     public async Task<SquareRefundResult> CreateRefundAsync(SquareRefundRequest request, CancellationToken ct = default)
     {
         ConfigureHeaders();
