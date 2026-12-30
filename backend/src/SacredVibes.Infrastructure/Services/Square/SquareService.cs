@@ -516,18 +516,21 @@ public class SquareService : ISquareService
                     var itemName = GetString(itemData, "name") ?? "Square Service";
                     var itemDescription = GetString(itemData, "description");
                     var category = GetString(itemData, "category_id");
+                    // An archived item is Shanna's way of fully retiring a service in Square —
+                    // it should disappear from the site too, not just stop syncing updates.
+                    var itemArchived = GetBool(itemData, "is_archived", false);
 
                     if (!itemData.TryGetProperty("variations", out var variations) || variations.GetArrayLength() == 0)
                     {
                         await UpsertServiceFromSquareVariationAsync(
-                            brandId, itemId, null, itemName, itemDescription, category, null, result, ct);
+                            brandId, itemId, null, itemName, itemDescription, category, null, itemArchived, result, ct);
                         continue;
                     }
 
                     foreach (var variation in variations.EnumerateArray())
                     {
                         await UpsertServiceFromSquareVariationAsync(
-                            brandId, itemId, variation, itemName, itemDescription, category, variations.GetArrayLength() > 1 ? itemName : null, result, ct);
+                            brandId, itemId, variation, itemName, itemDescription, category, variations.GetArrayLength() > 1 ? itemName : null, itemArchived, result, ct);
                     }
                 }
                 catch (Exception ex)
@@ -937,6 +940,7 @@ public class SquareService : ISquareService
         string? itemDescription,
         string? category,
         string? multiVariationItemName,
+        bool itemArchived,
         SquareServiceCatalogSyncResult result,
         CancellationToken ct)
     {
@@ -946,6 +950,9 @@ public class SquareService : ISquareService
         string currency = "USD";
         int? durationMinutes = null;
         var priceType = PriceType.Variable;
+        // Square's own "available for online booking" toggle for this service, read straight
+        // from the variation so turning a service off in Square turns it off on the site too.
+        var availableForBooking = true;
 
         if (variation.HasValue)
         {
@@ -966,6 +973,8 @@ public class SquareService : ISquareService
                 var durationMs = GetLong(variationData, "service_duration");
                 if (durationMs > 0)
                     durationMinutes = (int)Math.Round(durationMs / 60000m);
+
+                availableForBooking = GetBool(variationData, "available_for_booking", true);
             }
         }
 
@@ -1005,8 +1014,8 @@ public class SquareService : ISquareService
         service.Price = price;
         service.Currency = currency;
         service.DurationMinutes = durationMinutes;
-        service.IsActive = true;
-        service.IsBookable = true;
+        service.IsActive = !itemArchived && availableForBooking;
+        service.IsBookable = !itemArchived && availableForBooking;
         service.ExternalSquareItemId = itemId;
         service.ExternalSquareVariationId = variationId;
     }
@@ -1187,6 +1196,12 @@ public class SquareService : ISquareService
         element.TryGetProperty(propertyName, out var property) && property.ValueKind == JsonValueKind.Number
             ? property.GetInt64()
             : 0L;
+
+    private static bool GetBool(JsonElement element, string propertyName, bool defaultValue) =>
+        element.TryGetProperty(propertyName, out var property) &&
+        (property.ValueKind == JsonValueKind.True || property.ValueKind == JsonValueKind.False)
+            ? property.GetBoolean()
+            : defaultValue;
 
     private static string? NormalizeEmail(string? email) =>
         string.IsNullOrWhiteSpace(email) ? null : email.Trim().ToLowerInvariant();
